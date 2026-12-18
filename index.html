@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>البحث في حصر الضرائب العقارية</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+    body { margin: 0; background: #f1f5f9; color: #0f172a; }
+    .container { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
+    header { background: #0f172a; color: #fff; padding: 20px 24px; border-radius: 14px; margin-bottom: 16px; }
+    header h1 { margin: 0 0 6px; font-size: 1.4rem; }
+    header p { margin: 0; color: #cbd5e1; font-size: 0.9rem; }
+    .controls { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+    @media (max-width: 768px) { .controls { grid-template-columns: 1fr; } }
+    input, select, button {
+      padding: 11px 14px; border-radius: 10px; border: 1px solid #cbd5e1;
+      font-size: 0.95rem; background: #fff; color: #0f172a;
+    }
+    input:focus, select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+    .meta { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; font-size: 0.9rem; color: #475569; }
+    .table-wrap { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; min-width: 820px; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; font-size: 0.88rem; vertical-align: top; }
+    th { background: #f8fafc; font-weight: 700; position: sticky; top: 0; }
+    tr:hover td { background: #f8fafc; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.78rem; background: #e2e8f0; }
+    .pagination { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 16px; }
+    button { cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .empty { text-align: center; padding: 32px; color: #64748b; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>البحث في حصر الضرائب العقارية</h1>
+      <p id="summary">جاري تحميل البيانات...</p>
+    </header>
+
+    <div class="controls">
+      <input id="q" type="search" placeholder="ابحث باسم المالك، الشاغل، الشارع، رقم العقار، أو الوصف..." />
+      <select id="usageFilter"><option value="">كل أنواع الاستغلال</option></select>
+      <select id="typeFilter"><option value="">كل أنواع الوحدات</option></select>
+    </div>
+
+    <div class="meta">
+      <span id="countText">0 نتيجة</span>
+      <span id="pageText"></span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>رقم العقار</th>
+            <th>الشارع</th>
+            <th>المالك</th>
+            <th>الشاغل</th>
+            <th>الاستغلال</th>
+            <th>نوع الوحدة</th>
+            <th>الدور</th>
+            <th>رقم الوحدة</th>
+            <th>المساحة (م²)</th>
+            <th>الوصف / ملاحظات</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+
+    <div class="pagination">
+      <button id="prevBtn">السابق</button>
+      <button id="nextBtn">التالي</button>
+    </div>
+  </div>
+
+  <script>
+    const PAGE_SIZE = 50;
+    let allRows = [];
+    let filtered = [];
+    let page = 1;
+
+    const el = {
+      q: document.getElementById('q'),
+      usage: document.getElementById('usageFilter'),
+      type: document.getElementById('typeFilter'),
+      tbody: document.getElementById('tbody'),
+      summary: document.getElementById('summary'),
+      countText: document.getElementById('countText'),
+      pageText: document.getElementById('pageText'),
+      prevBtn: document.getElementById('prevBtn'),
+      nextBtn: document.getElementById('nextBtn'),
+    };
+
+    const norm = (s) => (s || '').toString().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim();
+    const esc = (s) => (s || '').toString().replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+    function fillFilters() {
+      const usages = [...new Set(allRows.map(r => r.usage).filter(Boolean))].sort();
+      const types = [...new Set(allRows.map(r => r.unit_type).filter(Boolean))].sort();
+      usages.forEach(u => { const o = document.createElement('option'); o.value = u; o.textContent = u; el.usage.appendChild(o); });
+      types.forEach(t => { const o = document.createElement('option'); o.value = t; o.textContent = t; el.type.appendChild(o); });
+    }
+
+    function applyFilters() {
+      const q = norm(el.q.value);
+      const u = el.usage.value;
+      const t = el.type.value;
+      filtered = allRows.filter(r => {
+        if (u && r.usage !== u) return false;
+        if (t && r.unit_type !== t) return false;
+        if (!q) return true;
+        const hay = norm([r.owner, r.occupant, r.street, r.property_no, r.unit_no, r.description, r.unit_other].join(' '));
+        return hay.includes(q);
+      });
+      page = 1;
+      render();
+    }
+
+    function render() {
+      const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+      if (page > totalPages) page = totalPages;
+      const start = (page - 1) * PAGE_SIZE;
+      const slice = filtered.slice(start, start + PAGE_SIZE);
+
+      el.countText.textContent = `عدد النتائج: ${filtered.length.toLocaleString('ar-EG')}`;
+      el.pageText.textContent = `صفحة ${page} من ${totalPages}`;
+      el.prevBtn.disabled = page <= 1;
+      el.nextBtn.disabled = page >= totalPages;
+
+      if (!slice.length) {
+        el.tbody.innerHTML = '<tr><td colspan="10" class="empty">لا توجد نتائج مطابقة</td></tr>';
+        return;
+      }
+
+      el.tbody.innerHTML = slice.map(r => {
+        const desc = [r.description, r.unit_other ? `أخرى: ${r.unit_other}` : ''].filter(Boolean).join(' — ');
+        return `<tr>
+          <td>${esc(r.property_no)}</td>
+          <td>${esc(r.street)}</td>
+          <td>${esc(r.owner)}</td>
+          <td>${esc(r.occupant)}</td>
+          <td>${r.usage ? `<span class="badge">${esc(r.usage)}</span>` : ''}</td>
+          <td>${esc(r.unit_type)}</td>
+          <td>${esc(r.floor)}</td>
+          <td>${esc(r.unit_no)}</td>
+          <td>${esc(r.area)}</td>
+          <td>${esc(desc)}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    fetch('data.json')
+      .then(r => r.json())
+      .then(data => {
+        allRows = data;
+        const streets = new Set(data.map(r => r.street).filter(Boolean)).size;
+        const props = new Set(data.map(r => r.property_no).filter(Boolean)).size;
+        el.summary.textContent = `إجمالي الوحدات: ${data.length.toLocaleString('ar-EG')} | العقارات: ${props} | الشوارع: ${streets}`;
+        fillFilters();
+        applyFilters();
+      })
+      .catch(() => {
+        el.summary.textContent = 'تعذر تحميل ملف data.json';
+        el.tbody.innerHTML = '<tr><td colspan="10" class="empty">تأكد من وجود data.json بجوار index.html</td></tr>';
+      });
+
+    el.q.addEventListener('input', applyFilters);
+    el.usage.addEventListener('change', applyFilters);
+    el.type.addEventListener('change', applyFilters);
+    el.prevBtn.addEventListener('click', () => { page--; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+    el.nextBtn.addEventListener('click', () => { page++; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+  </script>
+</body>
+</html>
